@@ -196,6 +196,11 @@
             </select>
           </div>
 
+          <label class="gen-check">
+            <input type="checkbox" id="posAvoidPopular">
+            <span>생일 번호(1~31)로만 된 조합 피하기 <em>(당첨 확률은 그대로, 당첨 시 나눠 갖는 사람이 줄 수 있어요)</em></span>
+          </label>
+
           <div class="gen-field gen-field--row">
             <span class="gen-field-label">추출 개수</span>
             <div class="chip-row" id="posCountChoice">
@@ -211,6 +216,7 @@
 
         <div class="pos-result">
           <div class="pos-summary" id="posSummary"></div>
+          <div class="pos-backtest" id="posBacktest"></div>
           <div class="mini-grid" id="posTickets">
             <div class="gen-empty">기준을 정하고 추출 버튼을 눌러보세요.</div>
           </div>

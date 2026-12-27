@@ -505,16 +505,30 @@
       return;
     }
     const weighted = $("#posMode").value === "weighted";
+    const avoidPopular = $("#posAvoidPopular").checked;
     const games = [];
     for (let i = 0; i < posState.count; i++) {
-      const g = drawPosOne(weighted);
+      let g = null;
+      for (let tries = 0; tries < 300; tries++) {
+        g = drawPosOne(weighted);
+        if (!g || !avoidPopular || g[5] > 31) break;   // 6번째가 31 이하면 전부 1~31
+        g = null;
+      }
       if (g) games.push(g);
+    }
+    if (!games.length) {
+      err.textContent = avoidPopular
+        ? "생일 번호 피하기 조건을 만족하는 조합이 이 기준에는 없어요. 기준을 낮추거나 옵션을 꺼보세요."
+        : "조합을 만들지 못했어요.";
+      $("#posTickets").innerHTML = '<div class="gen-empty">조건에 맞는 조합을 찾지 못했어요.</div>';
+      return;
     }
     renderMiniTickets("#posTickets", games, `기준 ${posState.threshold}%`);
   }
 
   function renderPosAll() {
     renderPosSummary();
+    renderPosBacktest();
     renderPosCands();
     renderPosTable();
     $("#posError").textContent = "";
@@ -524,21 +538,60 @@
     const { cands, combos, rounds } = posState;
     const C645 = 8145060;
     const sizes = cands.map((c) => c.length).join(" / ");
-    // 이 기준의 후보 안에 6개가 모두 들어가는 과거 회차
-    const inside = posRangeData().filter((r) =>
-      r.numbers.slice().sort((a, b) => a - b).every((n, k) => cands[k].includes(n))
-    ).length;
     const pct = (combos / C645) * 100;
     let html =
       `<div class="pos-stat"><span>기준</span><b>${posState.threshold}%</b></div>` +
       `<div class="pos-stat"><span>자리별 후보 수</span><b>${sizes}</b></div>` +
       `<div class="pos-stat"><span>만들 수 있는 조합</span><b>${combos.toLocaleString("ko-KR")}개</b><em>전체의 ${pct.toFixed(1)}%</em></div>` +
-      `<div class="pos-stat"><span>과거 회차 중 후보 안에 든 회차</span><b>${inside} / ${rounds}</b><em>${((inside / rounds) * 100).toFixed(1)}%</em></div>`;
+      `<div class="pos-stat"><span>데이터 회차 수</span><b>${rounds.toLocaleString("ko-KR")}회</b><em>후보 계산에 사용</em></div>`;
     if (combos === 0) {
       const mx = maxFeasibleThreshold();
       html += `<p class="pos-warn">이 기준에서는 6개를 이을 수 없어요.${mx ? ` ${mx}% 이하로 낮춰보세요.` : ""}</p>`;
     }
     $("#posSummary").innerHTML = html;
+  }
+
+  // 워크포워드 검증: 직전 회차까지의 데이터로만 후보를 만들고 다음 회차를 시험한다.
+  // (후보를 만든 데이터로 다시 시험하면 결과가 좋게 나오는 착시가 생겨서)
+  function walkForward(thr) {
+    const START = Math.min(300, Math.floor(DATA.length / 2));
+    const counts = [];
+    for (let n = 0; n <= 45; n++) counts.push([0, 0, 0, 0, 0, 0]);
+    const totals = new Array(46).fill(0);
+    const add = (r) => r.numbers.slice().sort((a, b) => a - b).forEach((n, k) => { counts[n][k]++; totals[n]++; });
+    for (let t = 0; t < START; t++) add(DATA[t]);
+    let hits = 0, expected = 0, varSum = 0, trials = 0;
+    for (let t = START; t < DATA.length; t++) {
+      const cands = [[], [], [], [], [], []];
+      for (let k = 0; k < 6; k++)
+        for (let n = 1; n <= 45; n++)
+          if (totals[n] > 0 && counts[n][k] > 0 && counts[n][k] * 100 >= thr * totals[n]) cands[k].push(n);
+      const p = buildW(cands)[0][0] / 8145060;
+      expected += p; varSum += p * (1 - p); trials++;
+      const sorted = DATA[t].numbers.slice().sort((a, b) => a - b);
+      if (sorted.every((n, k) => cands[k].includes(n))) hits++;
+      add(DATA[t]);
+    }
+    const z = varSum > 0 ? (hits - expected) / Math.sqrt(varSum) : 0;
+    return { trials, hits, expected, z };
+  }
+
+  function renderPosBacktest() {
+    const bt = walkForward(posState.threshold);
+    let verdict;
+    if (bt.expected < 1) {
+      verdict = "이 기준은 후보가 너무 좁아서 시험할 만큼의 적중 기대치가 없어요.";
+    } else if (Math.abs(bt.z) < 2) {
+      verdict = "우연으로 나올 만한 수준이라, 이 규칙이 다음 회차를 더 잘 맞힌다고 볼 근거는 없어요.";
+    } else if (bt.z >= 2) {
+      verdict = "기대보다 조금 높지만, 기준을 여러 개 바꿔 보면 우연으로도 이 정도는 나올 수 있어요. 확률이 올라간다는 뜻은 아니에요.";
+    } else {
+      verdict = "기대보다 낮지만 우연으로 나올 수 있는 수준이에요.";
+    }
+    $("#posBacktest").innerHTML =
+      `<div class="pos-bt-head">검증 (직전 회차까지의 데이터로만 후보를 만들어 다음 회차를 시험)</div>` +
+      `<div class="pos-bt-line">${bt.trials.toLocaleString("ko-KR")}회 시험 중 6개 모두 후보 안: <b>${bt.hits}회</b> · 우연 기대치 <b>${bt.expected.toFixed(1)}회</b> · 편차 z=${bt.z.toFixed(2)}</div>` +
+      `<div class="pos-bt-verdict">${verdict}</div>`;
   }
 
   function renderPosCands() {
